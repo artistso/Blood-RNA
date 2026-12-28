@@ -1,35 +1,49 @@
 # Blood-RNA
 
-The transcription layer. DNA is the source of truth; RNA carries the
-message to the ribosome and gets protein built. Blood-RNA carries
-Blood-DNA output onto the tablet and executes it.
+The transcription layer. DNA generates; RNA executes. RNA is part of the
+Plasma IV direction: one installation, separate compiler/runtime interfaces.
 
-## The three repos
+- **bloodtype** — fork of [anomalyco/blood](https://github.com/anomalyco/blood), upstream-tracking.
+- **[Blood-DNA](https://github.com/artistso/Blood-DNA)** — host compiler/build product.
+- **Blood-RNA** — validates and executes the packaged DNA program; optional local-source check.
 
-- **bloodtype** — fork of anomalyco/blood (MIT), upstream-tracking.
-- **Blood-DNA** — the compiler product. Generates.
-- **Blood-RNA** (this repo) — runtime bridge, Android shell app,
-  editor/runner, extensions. Executes.
+## Status: v0.2 runtime interface candidate
 
-## What lives here
+The existing CodeAssist shell is a scaffold. The shared RNA runtime validates
+the DNA v1 artifact before invoking the trusted APK-extracted native file.
+The implementation has a JVM test entry point; this is not a claim of on-device
+execution. See [integration and acceptance](docs/artifact-integration.md).
 
-- **Android shell app** — Kotlin app built in CodeAssist on the tablet.
-  Editor for `.blood` files, check/test/run buttons, output pane.
-- **Runtime bridge** — the Blood compiler binary cross-compiled for
-  android-arm64, packaged as `jniLibs/arm64-v8a/libblood.so` and
-  invoked via ProcessBuilder. Android 10+ W^X blocks exec from
-  writable app dirs; nativeLibraryDir exec is the known workaround.
-- **Extensions** — std/package additions that are device-facing:
-  sensors, files, UI glue.
+- **Run bundled** — runs a precompiled, trusted program shipped in the APK;
+  it does **not** run the current editor contents.
+- **Check source** — invokes separately packaged `libblood.so` to check the
+  local project's `main.blood`, once a working on-device compiler exists.
+  The compiler itself, standard store and Android source checking remain unproven.
+- **Info** — shows ABI/API and package presence without claiming that presence
+  proves execution.
 
-## Status
+No writable-directory or downloaded executable path. A hash checks bytes against
+the installed APK manifest, not whether external code is safe. The process runs
+under the host app UID; no native-code sandbox is claimed. Keep untrusted code and
+sensitive browser data out of this bridge.
 
-Scaffold, 2026-12-26. Proven so far (Blood-DNA side): blood 0.0.24
-compiles hello to a 91 KB aarch64 PIE ELF for Android in 6.6 s.
-Not yet proven: compiler binary itself on-device, shell app, exec
-from jniLibs on the Tab S10+.
+## Repository layout
 
-Fallback if native exec is blocked on device: Termux runs the
-compiler CLI, CodeAssist edits `.blood` files.
+```
+runtime/src/main/java/com/artistso/blood/rna/BloodRuntime.java
+runtime/src/test/java/com/artistso/blood/rna/BloodRuntimeTest.java
+android/BloodActivity.kt
+scripts/test-runtime.sh
+```
 
-MIT. Upstream Blood is MIT, Copyright (c) 2026 Anomaly.
+Run the pure-JVM tests on a Linux host with JDK 17:
+
+```sh
+bash scripts/test-runtime.sh
+```
+
+Device acceptance remains: package the matching trusted DNA artifact + notices,
+install on the Tab S10+, tap Run bundled and verify stdout and exit code. The
+Android Activity is a CodeAssist integration example, not a standalone Gradle app.
+
+MIT. Blood is MIT, Copyright (c) 2026 Anomaly. See [NOTICE.md](NOTICE.md).

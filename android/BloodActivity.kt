@@ -1,6 +1,7 @@
 package com.example.myapp.blood
 
 import android.app.Activity
+import com.artistso.blood.rna.BloodRuntime
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -13,20 +14,19 @@ import android.widget.TextView
 import java.io.File
 
 /**
- * Blood-RNA shell v0.1.
- *
- * Editor for .blood source plus a runner hook. The Blood compiler
- * binary, cross-compiled for android-arm64 by Blood-DNA, ships as
- * jniLibs/arm64-v8a/libblood.so and is invoked from nativeLibraryDir
- * (Android W^X blocks exec from writable app dirs).
- *
- * Until libblood.so is packaged, Run saves the source and reports
- * exactly what is missing instead of pretending.
+ * Blood-RNA shell v0.2. Run executes a trusted DNA artifact shipped in
+ * this APK. Check separately invokes the optional packaged compiler.
+ * The editor's contents are not the already-compiled program.
  */
 class BloodActivity : Activity() {
 
     private lateinit var editor: EditText
     private lateinit var output: TextView
+    private lateinit var runButton: Button
+    private lateinit var checkButton: Button
+    private lateinit var infoButton: Button
+    private var worker: Thread? = null
+    private var launchBlocked = false
 
     private val bloodDir: File
         get() = File(filesDir, "blood").apply { mkdirs() }
@@ -36,6 +36,9 @@ class BloodActivity : Activity() {
 
     private val compilerFile: File
         get() = File(applicationInfo.nativeLibraryDir, "libblood.so")
+
+    private val nativeDir: File
+        get() = File(applicationInfo.nativeLibraryDir)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +56,7 @@ class BloodActivity : Activity() {
         root.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Blood-DNA generates. Blood-RNA executes."
+            text = "Blood-DNA generates. Blood-RNA executes. Run uses the bundled program, not unsaved editor code."
             textSize = 13f
         }
         root.addView(subtitle)
@@ -71,15 +74,15 @@ class BloodActivity : Activity() {
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val runButton = Button(this).apply {
-            text = "Run"
-            setOnClickListener { runBlood("run") }
+        runButton = Button(this).apply {
+            text = "Run bundled"
+            setOnClickListener { runPackaged() }
         }
-        val checkButton = Button(this).apply {
-            text = "Check"
-            setOnClickListener { runBlood("check") }
+        checkButton = Button(this).apply {
+            text = "Check source"
+            setOnClickListener { checkSource() }
         }
-        val infoButton = Button(this).apply {
+        infoButton = Button(this).apply {
             text = "Info"
             setOnClickListener { showInfo() }
         }
@@ -106,7 +109,14 @@ class BloodActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        saveSource()
+        if (worker == null) try { saveSource() } catch (e: Exception) {
+            output.text = "Source not saved: ${e.message}"
+        }
+    }
+
+    override fun onDestroy() {
+        worker?.interrupt()
+        super.onDestroy()
     }
 
     private fun loadSource(): String {
@@ -118,53 +128,83 @@ class BloodActivity : Activity() {
         File(bloodDir, "package.blood").writeText(PACKAGE_SOURCE)
     }
 
-    private fun statusLine(): String {
-        val compiler = compilerFile
-        return if (compiler.exists()) {
-            "libblood.so present (${compiler.length()} bytes). Run is live."
-        } else {
-            "libblood.so not packaged yet. Editor + save work; " +
-                "Run unlocks when Blood-DNA ships the android-arm64 compiler."
-        }
+    private fun statusLine(): String = buildString {
+        appendLine("Run bundled: " + if (File(nativeDir, BloodRuntime.PROGRAM_FILE).isFile)
+            "binary present; manifest and ELF will be verified at launch." else "DNA artifact not packaged.")
+        appendLine("Check source: " + if (compilerFile.isFile)
+            "compiler present; on-device success is not yet proven." else "libblood.so not packaged.")
+        appendLine("Run does not compile your editor contents.")
     }
 
     private fun showInfo() {
-        saveSource()
         output.text = buildString {
-            appendLine("Blood-RNA shell v0.1")
-            appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
-            appendLine("nativeLibraryDir: ${applicationInfo.nativeLibraryDir}")
-            appendLine("compiler: ${compilerFile.absolutePath}")
-            appendLine("compiler present: ${compilerFile.exists()}")
-            appendLine("source: ${sourceFile.absolutePath}")
-            appendLine("source bytes: ${sourceFile.length()}")
+            appendLine("Blood-RNA shell v0.2")
+            appendLine("Android API: ${Build.VERSION.SDK_INT}")
+            appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
+            appendLine(statusLine())
         }
     }
 
-    private fun runBlood(verb: String) {
-        saveSource()
-        val compiler = compilerFile
-        if (!compiler.exists()) {
-            output.text = "Cannot $verb yet: ${compiler.absolutePath} missing.\n" +
-                "Source saved to ${sourceFile.absolutePath} (${sourceFile.length()} bytes).\n" +
-                "Next step: Blood-DNA cross-compiles the compiler for " +
-                "android-arm64 and it lands in jniLibs/arm64-v8a/libblood.so."
+    private fun runPackaged() {
+        // Save once before launching; do not rewrite the project while a job is active.
+        try { saveSource() } catch (e: Exception) {
+            output.text = "Cannot save source: ${e.message}"
             return
         }
-        output.text = "blood $verb ..."
-        Thread {
-            val result = try {
-                val process = ProcessBuilder(
-                    compiler.absolutePath, verb, sourceFile.absolutePath
-                ).directory(bloodDir).redirectErrorStream(true).start()
-                val text = process.inputStream.bufferedReader().readText()
-                val code = process.waitFor()
-                "exit $code\n$text"
-            } catch (e: Exception) {
-                "failed: ${e.javaClass.simpleName}: ${e.message}"
+        launchJob("Verifying bundled DNA artifact...") {
+            val artifact = assets.open(BloodRuntime.MANIFEST_ASSET).use { manifest ->
+                BloodRuntime.verify(nativeDir, manifest, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS)
             }
-            runOnUiThread { output.text = result }
-        }.start()
+            val programDir = File(bloodDir, "bundled-program").apply { mkdirs() }
+            val result = BloodRuntime.runPackaged(artifact, programDir)
+            "DNA compiler ${artifact.compiler}\nSHA-256 ${artifact.sha256}\n${result.diagnostic()}" to result.terminated
+        }
+    }
+
+    private fun checkSource() {
+        if (Build.VERSION.SDK_INT < 28) {
+            output.text = "Runtime requires Android API 28+."
+            return
+        }
+        try { saveSource() } catch (e: Exception) {
+            output.text = "Cannot save source: ${e.message}"
+            return
+        }
+        launchJob("Checking local source with packaged compiler...") {
+            val result = BloodRuntime.checkSource(nativeDir, bloodDir, sourceFile)
+            result.diagnostic() to result.terminated
+        }
+    }
+
+    private fun launchJob(label: String, operation: () -> Pair<String, Boolean>) {
+        if (worker != null || launchBlocked) return
+        setBusy(true)
+        output.text = label
+        worker = Thread {
+            val result = try {
+                operation()
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                "Interrupted" to false
+            } catch (e: Exception) {
+                "Failed: ${e.javaClass.simpleName}: ${e.message ?: "No details"}" to true
+            }
+            runOnUiThread {
+                if (!isDestroyed) {
+                    launchBlocked = !result.second
+                    output.text = result.first + if (launchBlocked) "\nStop using this shell until process state is resolved." else ""
+                    worker = null
+                    setBusy(false)
+                }
+            }
+        }.also { it.start() }
+    }
+
+    private fun setBusy(busy: Boolean) {
+        runButton.isEnabled = !busy && !launchBlocked
+        checkButton.isEnabled = !busy && !launchBlocked
+        infoButton.isEnabled = !busy
+        editor.isEnabled = !busy
     }
 
     companion object {

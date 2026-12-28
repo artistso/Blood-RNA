@@ -1,29 +1,37 @@
 # Architecture
 
-## Shell app (CodeAssist project)
+## Runtime boundary
 
-CodeAssist builds Java/Kotlin Android projects; bloodtype is not one.
-So the shell is a normal Kotlin app that hosts the compiler:
+The shared runtime is independent of the example CodeAssist Activity. It has no
+Android imports: pass the installed native-library directory, trusted APK manifest
+stream, Android SDK version, and supported ABI list explicitly.
 
-- `MainActivity` — editor (`.blood` text), Run / Check / Test, output.
-- Compiler binary at `jniLibs/arm64-v8a/libblood.so`
-  (android-arm64 exe renamed; `android:extractNativeLibs="true"`).
-- Invoke: `ProcessBuilder(nativeLibraryDir + "/libblood.so", "run", file)`
-  with working dir in app storage, stdout/stderr to the output pane.
-- Projects stored in app storage; sync to GitHub from the VM side.
+```
+Blood-DNA host build
+  -> signed APK assets/blood/manifest.properties + jniLibs/arm64-v8a/libblood_program.so
+  -> RNA verify + direct ProcessBuilder
+  -> bounded stdout/stderr + exit/timeout diagnostic
+```
 
-## Why libblood.so
+A separate optional compiler executable `libblood.so` can check local source. It
+is not the generated program. We intentionally do not call `blood run` on Android
+until a supported execution strategy is demonstrated. A compiler writing an
+executable into writable app storage does not make it runnable under Android's
+target-SDK execution restrictions.
 
-Android 10+ (W^X): apps cannot exec files in writable data dirs.
-Files in nativeLibraryDir are executable. Packaging an exe as a
-`.so` in jniLibs is the standard workaround (Termux, Node-on-Android
-apps, etc. all do variants of this).
+## Limits
 
-## Open questions
+- RNA expects the exact DNA v1 manifest and SHA-256; it checks ELF64, AArch64,
+  ET_DYN, an executable entry point and Android linker64 interpreter.
+- No shell interpolation or user-defined executable path.
+- No on-device package compiler proof or standard-store deployment yet.
+- No UID isolation beyond ordinary Android; a trusted native program can access
+  whatever its app UID can. Timeout/output limits are operational controls, not
+  a native-code sandbox.
+- Direct child timeout: 15 seconds, then terminate/force; output capture at most
+  64 KiB, with explicit truncation/incomplete diagnostics. Descendant process
+  trees are not supervised; interruption is best effort.
+- A signed APK is the trust boundary. Do not import or run third-party artifacts
+  through this interface, even if they have a matching hash.
 
-- Compiler binary size on android-arm64 (hello exe was 91 KB;
-  compiler will be far larger — measure before promising).
-- Does the compiler need its std-store on device? Likely yes:
-  ship it in assets, unpack on first run.
-- CodeAssist project choice: new BloodDNA project vs activity
-  inside existing my-app. Steven's call.
+See [integration](artifact-integration.md) for host test and physical-device gate.
