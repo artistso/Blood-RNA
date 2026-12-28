@@ -22,7 +22,10 @@ target-SDK execution restrictions.
 ## Limits
 
 - RNA expects the exact DNA v1 manifest and SHA-256; it checks ELF64, AArch64,
-  ET_DYN, an executable entry point and Android linker64 interpreter.
+  ET_DYN, a file-backed executable entry point and Android linker64 interpreter.
+- DNA v1 bounds: 16 MiB maximum artifact, 1–1024 program headers, every
+  PT_LOAD file extent within the file with filesz <= memsz. Zero-fill/BSS
+  entry points are rejected; the entry must refer to executable file bytes.
 - No shell interpolation or user-defined executable path.
 - No on-device package compiler proof or standard-store deployment yet.
 - No UID isolation beyond ordinary Android; a trusted native program can access

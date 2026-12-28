@@ -31,7 +31,7 @@ public final class BloodRuntime {
     private BloodRuntime() {}
     public static final String PROGRAM_FILE = "libblood_program.so";
     public static final String MANIFEST_ASSET = "blood/manifest.properties";
-    private static final long MAX_PROGRAM_BYTES = 128L * 1024L * 1024L;
+    private static final long MAX_PROGRAM_BYTES = 16L * 1024L * 1024L;
     private static final int MAX_MANIFEST_BYTES = 4096;
     private static final int MAX_OUTPUT_BYTES = 64 * 1024;
     private static final long TIMEOUT_MS = 15_000L;
@@ -154,9 +154,15 @@ public final class BloodRuntime {
                     elf.seek(offset);
                     elf.readFully(interp);
                     require(Arrays.equals(interp, expected), "Not Android /system/bin/linker64");
-                } else if (type == 1 && (flags & 1) != 0) {
-                    if (address >= 0 && memSize > 0 && entry >= address
-                            && entry - address < memSize) executableEntry = true;
+                } else if (type == 1) {
+                    // Every load segment must describe bytes within the file.
+                    // Use subtraction checks to avoid overflowing an ELF offset.
+                    require(offset >= 0 && offset <= elf.length() && address >= 0
+                            && fileSize >= 0 && memSize >= 0 && fileSize <= memSize
+                            && fileSize <= elf.length() - offset, "Invalid PT_LOAD extent");
+                    // Entry must name executable file bytes, never zero-fill/BSS.
+                    if ((flags & 1) != 0 && entry >= address
+                            && entry - address < fileSize) executableEntry = true;
                 }
             }
             require(interpreters == 1 && executableEntry, "Not a runnable Android PIE");
@@ -213,6 +219,8 @@ public final class BloodRuntime {
      */
     public static RunResult runPackaged(Artifact artifact, File workDir)
             throws IOException, InterruptedException {
+        require(artifact.executable.length() >= 64 && artifact.executable.length() <= MAX_PROGRAM_BYTES,
+                "Artifact size changed after verification");
         require(artifact.sha256.equals(sha256(artifact.executable)), "Artifact changed after verification");
         return runCommand(Collections.singletonList(artifact.executable.getAbsolutePath()),
                 workDir, TIMEOUT_MS, MAX_OUTPUT_BYTES);

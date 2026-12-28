@@ -74,7 +74,9 @@ UID isolation.
 ## Verification gates
 
 1. Host runtime: `bash scripts/test-runtime.sh`. Tests exercise strict manifest
-   parsing, platform checks, hash, synthetic ELF validation, package-path rejection,
+   parsing, platform checks, hash, synthetic ELF validation (16 MiB artifact
+   cap, 1024 headers, valid file-backed executable entry, valid PT_LOAD extents),
+   package-path rejection,
    tamper rejection, bounded stdout/stderr, nonzero exit and process termination.
    Synthetic ELF fixtures are **not** run.
 2. APK build: inspect the entry bytes and manifest; ensure native extraction and
