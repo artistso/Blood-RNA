@@ -146,20 +146,22 @@ public final class BloodRuntime {
                 long address = p.getLong(16);
                 long fileSize = p.getLong(32);
                 long memSize = p.getLong(40);
+                // Every program header, even empty PT_NOTE/PT_NULL, stays within
+                // the artifact. The signed Java subset rejects unrepresentable
+                // unsigned values; subtraction avoids offset/size overflow.
+                require(offset >= 0 && offset <= elf.length() && fileSize >= 0
+                        && fileSize <= elf.length() - offset, "Invalid program segment file extent");
                 if (type == 3) {
+                    require(interpreters == 0 && fileSize == expected.length, "Invalid or duplicate PT_INTERP");
                     interpreters++;
-                    require(fileSize == expected.length && offset >= 0 && offset <= elf.length()
-                            && fileSize <= elf.length() - offset, "Invalid PT_INTERP");
                     byte[] interp = new byte[expected.length];
                     elf.seek(offset);
                     elf.readFully(interp);
                     require(Arrays.equals(interp, expected), "Not Android /system/bin/linker64");
                 } else if (type == 1) {
-                    // Every load segment must describe bytes within the file.
-                    // Use subtraction checks to avoid overflowing an ELF offset.
-                    require(offset >= 0 && offset <= elf.length() && address >= 0
-                            && fileSize >= 0 && memSize >= 0 && fileSize <= memSize
-                            && fileSize <= elf.length() - offset, "Invalid PT_LOAD extent");
+                    // DNA v1 accepts signed-safe virtual addresses/memory sizes.
+                    require(address >= 0 && memSize >= 0 && fileSize <= memSize,
+                            "Invalid PT_LOAD extent");
                     // Entry must name executable file bytes, never zero-fill/BSS.
                     if ((flags & 1) != 0 && entry >= address
                             && entry - address < fileSize) executableEntry = true;

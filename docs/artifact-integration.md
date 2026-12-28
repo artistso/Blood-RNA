@@ -75,7 +75,8 @@ UID isolation.
 
 1. Host runtime: `bash scripts/test-runtime.sh`. Tests exercise strict manifest
    parsing, platform checks, hash, synthetic ELF validation (16 MiB artifact
-   cap, 1024 headers, valid file-backed executable entry, valid PT_LOAD extents),
+   cap, 1024 headers, all segment file extents, signed-safe address fields,
+   valid file-backed executable entry and PT_LOAD filesz <= memsz),
    package-path rejection,
    tamper rejection, bounded stdout/stderr, nonzero exit and process termination.
    Synthetic ELF fixtures are **not** run.
