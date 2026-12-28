@@ -60,6 +60,45 @@ public final class BloodRuntimeTest {
             byte[] badEntry = elf.clone(); ByteBuffer.wrap(badEntry).order(ByteOrder.LITTLE_ENDIAN).putLong(24, 99999);
             Files.write(executable.toPath(), badEntry);
             reject(() -> verify(dir, manifest(badEntry), 28, "arm64-v8a"), "entry not executable");
+            // Regression fixtures use internally consistent hashes. They exercise
+            // bounds rather than failing early for malformed metadata.
+            List<String> acceptedMalformed = new ArrayList<>();
+            byte[] fileszExceedsMemsz = elf.clone();
+            ByteBuffer.wrap(fileszExceedsMemsz).order(ByteOrder.LITTLE_ENDIAN).putLong(160, 300);
+            checkMalformed(dir, executable, fileszExceedsMemsz, "PT_LOAD filesz > memsz", acceptedMalformed);
+
+            byte[] bssEntry = elf.clone();
+            ByteBuffer.wrap(bssEntry).order(ByteOrder.LITTLE_ENDIAN).putLong(152, 200);
+            checkMalformed(dir, executable, bssEntry, "entry in zero-fill PT_LOAD", acceptedMalformed);
+
+            byte[] truncatedLoad = elf.clone();
+            ByteBuffer.wrap(truncatedLoad).order(ByteOrder.LITTLE_ENDIAN).putLong(128, 100);
+            checkMalformed(dir, executable, truncatedLoad, "truncated PT_LOAD file extent", acceptedMalformed);
+
+            byte[] negativeOffset = elf.clone();
+            ByteBuffer.wrap(negativeOffset).order(ByteOrder.LITTLE_ENDIAN).putLong(128, -1);
+            checkMalformed(dir, executable, negativeOffset, "unrepresentable PT_LOAD file offset", acceptedMalformed);
+
+            byte[] nonExecutableLoad = elf.clone();
+            ByteBuffer nonExecHeaders = ByteBuffer.wrap(nonExecutableLoad).order(ByteOrder.LITTLE_ENDIAN);
+            nonExecHeaders.putShort(56, (short)3).putLong(72, 232)
+                    .putInt(176, 1).putInt(180, 4).putLong(184, 0)
+                    .putLong(192, 4096).putLong(208, 2).putLong(216, 1);
+            byte[] linker = "/system/bin/linker64".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(linker, 0, nonExecutableLoad, 232, linker.length);
+            checkMalformed(dir, executable, nonExecutableLoad, "invalid non-executable PT_LOAD", acceptedMalformed);
+
+            byte[] excessiveHeaders = Arrays.copyOf(elf, 64 + 1025 * 56);
+            ByteBuffer.wrap(excessiveHeaders).order(ByteOrder.LITTLE_ENDIAN).putShort(56, (short)1025);
+            checkMalformed(dir, executable, excessiveHeaders, "more than 1024 program headers", acceptedMalformed);
+
+            byte[] atSizeCap = Arrays.copyOf(elf, 16 * 1024 * 1024);
+            Files.write(executable.toPath(), atSizeCap);
+            check(verify(dir, manifest(atSizeCap), 28, "arm64-v8a") != null, "allow exactly 16 MiB");
+            byte[] oversized = Arrays.copyOf(elf, 16 * 1024 * 1024 + 1);
+            checkMalformed(dir, executable, oversized, "artifact exceeds 16 MiB", acceptedMalformed);
+
+            check(acceptedMalformed.isEmpty(), "Accepted invalid v1 ELF/artifact: " + acceptedMalformed);
             Files.write(executable.toPath(), elf);
             check(executable.setExecutable(false), "fixture remove executable bit");
             reject(() -> verify(dir, manifest, 28, "arm64-v8a"), "not executable");
@@ -99,6 +138,16 @@ public final class BloodRuntimeTest {
     private static BloodRuntime.Artifact verify(Path dir, String manifest, int api, String abi) throws IOException {
         return BloodRuntime.verify(dir.toFile(), new ByteArrayInputStream(manifest.getBytes(StandardCharsets.UTF_8)),
                 api, new String[]{abi});
+    }
+    private static void checkMalformed(Path dir, File file, byte[] data, String name,
+                                       List<String> accepted) throws Exception {
+        Files.write(file.toPath(), data);
+        try {
+            verify(dir, manifest(data), 28, "arm64-v8a");
+            accepted.add(name);
+        } catch (BloodRuntime.RejectedArtifact expected) {
+            passed++;
+        }
     }
     private static String manifest(byte[] bytes) throws Exception {
         StringBuilder hex = new StringBuilder();
