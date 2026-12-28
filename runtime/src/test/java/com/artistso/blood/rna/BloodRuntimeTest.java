@@ -88,6 +88,34 @@ public final class BloodRuntimeTest {
             System.arraycopy(linker, 0, nonExecutableLoad, 232, linker.length);
             checkMalformed(dir, executable, nonExecutableLoad, "invalid non-executable PT_LOAD", acceptedMalformed);
 
+            // All segment types, not just PT_LOAD/PT_INTERP, have bounded
+            // on-disk extents, including zero-length segments at EOF.
+            byte[] noteAtEof = thirdHeaderFixture(elf, 4, elf.length, 0);
+            Files.write(executable.toPath(), noteAtEof);
+            check(verify(dir, manifest(noteAtEof), 28, "arm64-v8a") != null, "valid empty PT_NOTE at EOF");
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 4, elf.length + 1L, 0),
+                    "empty PT_NOTE beyond EOF", acceptedMalformed);
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 0, elf.length + 1L, 0),
+                    "empty PT_NULL beyond EOF", acceptedMalformed);
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 4, elf.length - 1L, 2),
+                    "truncated PT_NOTE", acceptedMalformed);
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 4, -1L, 0),
+                    "unsigned PT_NOTE offset beyond signed range", acceptedMalformed);
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 4, 0, -1L),
+                    "unsigned PT_NOTE file size beyond signed range", acceptedMalformed);
+            checkMalformed(dir, executable, thirdHeaderFixture(elf, 3, 232, 21),
+                    "duplicate correct PT_INTERP", acceptedMalformed);
+
+            byte[] hugeUnsignedEntry = elf.clone();
+            ByteBuffer.wrap(hugeUnsignedEntry).order(ByteOrder.LITTLE_ENDIAN).putLong(24, Long.MIN_VALUE);
+            checkMalformed(dir, executable, hugeUnsignedEntry, "entry outside signed-safe range", acceptedMalformed);
+            byte[] hugeUnsignedAddress = elf.clone();
+            ByteBuffer.wrap(hugeUnsignedAddress).order(ByteOrder.LITTLE_ENDIAN).putLong(136, Long.MIN_VALUE);
+            checkMalformed(dir, executable, hugeUnsignedAddress, "PT_LOAD address outside signed-safe range", acceptedMalformed);
+            byte[] hugeUnsignedMemsz = elf.clone();
+            ByteBuffer.wrap(hugeUnsignedMemsz).order(ByteOrder.LITTLE_ENDIAN).putLong(160, Long.MIN_VALUE);
+            checkMalformed(dir, executable, hugeUnsignedMemsz, "PT_LOAD memsz outside signed-safe range", acceptedMalformed);
+
             byte[] excessiveHeaders = Arrays.copyOf(elf, 64 + 1025 * 56);
             ByteBuffer.wrap(excessiveHeaders).order(ByteOrder.LITTLE_ENDIAN).putShort(56, (short)1025);
             checkMalformed(dir, executable, excessiveHeaders, "more than 1024 program headers", acceptedMalformed);
@@ -138,6 +166,18 @@ public final class BloodRuntimeTest {
     private static BloodRuntime.Artifact verify(Path dir, String manifest, int api, String abi) throws IOException {
         return BloodRuntime.verify(dir.toFile(), new ByteArrayInputStream(manifest.getBytes(StandardCharsets.UTF_8)),
                 api, new String[]{abi});
+    }
+    private static byte[] thirdHeaderFixture(byte[] original, int type, long offset, long fileSize) {
+        byte[] bytes = original.clone();
+        // Extend the program header table to three entries; move the original
+        // interpreter string beyond that new third entry.
+        Arrays.fill(bytes, 176, 232, (byte)0);
+        ByteBuffer b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        b.putShort(56, (short)3).putLong(72, 232).putInt(176, type)
+                .putLong(184, offset).putLong(208, fileSize);
+        byte[] linker = "/system/bin/linker64".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(linker, 0, bytes, 232, linker.length);
+        return bytes;
     }
     private static void checkMalformed(Path dir, File file, byte[] data, String name,
                                        List<String> accepted) throws Exception {
